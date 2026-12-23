@@ -1,0 +1,35 @@
+# Puts the page and the locked file of the release "live" on the web. Written by tools/sync/web_page.py of the project
+# that owns this page; a run costs nothing in a public repository.
+name: pages
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  put:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: github-pages
+      url: ${{ steps.put.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: the page and the locked file
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir site
+          cp index.html site/
+          gh release download live -D site -p table.bin -p version.json || echo '{}' > site/version.json
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: put
+        uses: actions/deploy-pages@v5

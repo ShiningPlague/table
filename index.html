@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Table</title>
+<style>
+:root{--bg:#f6f5f1;--card:#ffffff;--ink:#1d1f21;--dim:#5a6067;--line:#dcd9d0;--link:#0b57b0;--on:#ffffff;--red:#b21d1d}
+@media (prefers-color-scheme:dark){:root{--bg:#141517;--card:#1c1d1f;--ink:#eceae4;--dim:#a9afb6;--line:#34383d;--link:#8fc1ff;--on:#10233a;--red:#ff9a91}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:16px/1.45 "Segoe UI",system-ui,sans-serif}
+button,input{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:9px 12px}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--link);outline-offset:1px}
+#lock{margin:auto;width:min(23rem,calc(100% - 2rem));display:grid;gap:12px;padding:22px;background:var(--card);border:1px solid var(--line);border-radius:10px}
+#lock h1{font-size:22px;margin:0}
+#lock p{margin:0;color:var(--dim)}
+#lock .stay{display:flex;gap:8px;align-items:center;color:var(--dim)}
+#lock .stay input{width:18px;height:18px}
+#open{background:var(--link);border-color:var(--link);color:var(--on);font-weight:600}
+#say:not(:empty){color:var(--ink)}
+#say.bad{color:var(--red);font-weight:600}
+#bar{display:flex;gap:10px;align-items:center;justify-content:flex-end;padding:3px 12px;color:var(--dim);font-size:14px}
+#bar span{margin-right:auto}
+#bar button{padding:2px 10px}
+#newer{border-color:var(--link);color:var(--link);font-weight:600}
+#page{flex:1;width:100%;min-height:0;border:0}
+</style>
+</head>
+<body>
+<form id="lock">
+<h1>Table</h1>
+<p id="of">This page is locked.</p>
+<label for="word">Password</label>
+<input id="word" type="password" autocomplete="current-password" required autofocus>
+<label class="stay"><input id="stay" type="checkbox"> Stay open on this device</label>
+<button id="open">Open</button>
+<p id="say" role="status"></p>
+</form>
+<div id="bar" hidden><span id="made"></span><button id="newer" type="button" hidden>A newer table is here: show it</button><button id="shut" type="button">Lock</button></div>
+<iframe id="page" title="The table" hidden></iframe>
+<script>
+/* The lock, the same as tools/sync/web_page.py puts on: 4 letters, the turns (4 bytes), the salt (16), the start (12),
+   then the packed page under AES-256-GCM. A test runs this part by itself (test_web_page.py). */
+const LOCK={
+ async key(word,f){
+  const w=await crypto.subtle.importKey("raw",new TextEncoder().encode(word.normalize("NFKC").trim()),"PBKDF2",false,["deriveBits"]);
+  const turns=new DataView(f.buffer,f.byteOffset).getUint32(4);
+  return new Uint8Array(await crypto.subtle.deriveBits({name:"PBKDF2",hash:"SHA-256",salt:f.slice(8,24),iterations:turns},w,256))},
+ async open(f,key){
+  const k=await crypto.subtle.importKey("raw",key,"AES-GCM",false,["decrypt"]);
+  const p=await crypto.subtle.decrypt({name:"AES-GCM",iv:f.slice(24,36),additionalData:f.slice(0,36)},k,f.slice(36));
+  return new Response(new Blob([p]).stream().pipeThrough(new DecompressionStream("gzip"))).text()}
+};
+</script>
+<script>
+(()=>{"use strict";
+const $=id=>document.getElementById(id),frame=$("page"),KEEP="table-key",LOOK_MS=60000;
+let version=null,file=null,key=null,on="";
+const store=k=>{try{if(k)localStorage.setItem(KEEP,btoa(String.fromCharCode(...k)));else localStorage.removeItem(KEEP)}catch(e){}};
+const stored=()=>{try{const s=localStorage.getItem(KEEP);return s?Uint8Array.from(atob(s),c=>c.charCodeAt(0)):null}catch(e){return null}};
+const say=(t,bad)=>{$("say").textContent=t;$("say").className=bad?"bad":""};
+const when=v=>new Date(v.made).toLocaleString([],{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
+
+async function newest(){
+ const r=await fetch("version.json?t="+Date.now(),{cache:"no-store"});
+ if(!r.ok)throw Error("web");
+ return r.json()}
+
+async function load(){
+ version=await newest();
+ if(!version.id){file=null;return}
+ const r=await fetch("table.bin?v="+version.id);
+ if(!r.ok)throw Error("web");
+ file=new Uint8Array(await r.arrayBuffer())}
+
+/* The table keeps what he looks at in its own address; this page's address follows it, so a link to one thing can be sent. */
+async function show(){
+ const html=await LOCK.open(file,key),at=on?frame.contentWindow.location.hash:location.hash,old=frame.dataset.url;
+ const url=URL.createObjectURL(new Blob([html],{type:"text/html;charset=utf-8"}));
+ frame.dataset.url=url;
+ frame.onload=()=>{
+  if(old)URL.revokeObjectURL(old);
+  frame.contentWindow.addEventListener("hashchange",()=>history.replaceState(null,"",frame.contentWindow.location.hash||"#"));
+  frame.contentWindow.focus()};
+ $("lock").hidden=true;$("bar").hidden=false;frame.hidden=false;
+ frame.contentWindow.location.replace(url+at);
+ on=version.id;$("newer").hidden=true;$("made").textContent="Made "+when(version)}
+
+async function look(){
+ if(!on||document.hidden)return;
+ try{const v=await newest();if(v.id&&v.id!==on)$("newer").hidden=false}catch(e){}}
+
+$("lock").onsubmit=async e=>{
+ e.preventDefault();$("open").disabled=true;say("Opening...");
+ try{
+  if(!file)await load();
+  if(!file){say("There is no table here yet.",true);return}
+  key=await LOCK.key($("word").value,file);
+  await show();
+  if($("stay").checked)store(key);
+  $("word").value="";say("")
+ }catch(err){say(err.message==="web"?"The page cannot be reached. Try again.":"That is not the password.",true);$("word").select()}
+ finally{$("open").disabled=false}};
+$("newer").onclick=async()=>{
+ $("newer").disabled=true;
+ try{await load();await show()}catch(e){if(e.message!=="web"){store(null);location.reload()}}
+ finally{$("newer").disabled=false}};
+$("shut").onclick=()=>{store(null);location.reload()};
+addEventListener("hashchange",()=>{if(on)frame.contentWindow.location.hash=location.hash});
+document.addEventListener("visibilitychange",look);
+setInterval(look,LOOK_MS);
+
+(async()=>{
+ if(!window.isSecureContext||!window.DecompressionStream){$("open").disabled=true;say("This browser is too old to open the lock.",true);return}
+ try{
+  await load();
+  $("of").textContent=file?"This page is locked. The table inside was made "+when(version)+".":"There is no table here yet.";
+  key=stored();
+  if(key&&file)await show()
+ }catch(e){if(e.message==="web")say("The page cannot be reached. Try again.",true);else{store(null);say("The password has changed. Type the new one.")}}
+})();
+})();
+</script>
+</body>
+</html>

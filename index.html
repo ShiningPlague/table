@@ -105,14 +105,10 @@ $("lock").onsubmit=async e=>{
   $("word").value="";say("")
  }catch(err){say(err.message==="web"?"The page cannot be reached. Try again.":"That is not the password.",true);$("word").select()}
  finally{$("open").disabled=false}};
-/* The table's own Refresh button asks this: a newer table is brought and shown, else it is told that this is the newest. */
-window.tableRefresh=async()=>{
- try{
-  const v=await newest();
-  if(!v.id||v.id===on)return "This is the newest. Made "+when(version);
-  await load();await show();return ""
- }catch(e){if(e.message==="web")return "The page cannot be reached. Try again.";store(null);location.reload()}};
-$("newer").onclick=async()=>{$("newer").disabled=true;try{await window.tableRefresh()}finally{$("newer").disabled=false}};
+$("newer").onclick=async()=>{
+ $("newer").disabled=true;
+ try{await load();await show()}catch(e){if(e.message!=="web"){store(null);location.reload()}}
+ finally{$("newer").disabled=false}};
 $("shut").onclick=()=>{store(null);location.reload()};
 addEventListener("hashchange",()=>{if(on)frame.contentWindow.location.hash=location.hash});
 document.addEventListener("visibilitychange",look);

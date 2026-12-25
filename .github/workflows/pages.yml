@@ -27,7 +27,7 @@ jobs:
         run: |
           mkdir site
           cp index.html site/
-          gh release download live -D site -p table.bin -p version.json || echo '{}' > site/version.json
+          gh release download live -D site -p '*.bin' -p version.json || echo '{}' > site/version.json
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site

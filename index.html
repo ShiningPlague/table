@@ -25,9 +25,10 @@ button{cursor:pointer}
 #say.bad{color:var(--red);font-weight:600}
 #bar{display:flex;gap:10px;align-items:center;justify-content:flex-end;padding:3px 12px;color:var(--dim);font-size:14px}
 #bar span{margin-right:auto}
+#bar [aria-pressed=true]{border-color:var(--link);color:var(--link);font-weight:600}
 #bar button{padding:2px 10px}
 #newer{border-color:var(--link);color:var(--link);font-weight:600}
-#page{flex:1;width:100%;min-height:0;border:0}
+iframe{flex:1;width:100%;min-height:0;border:0}
 </style>
 </head>
 <body>
@@ -40,8 +41,9 @@ button{cursor:pointer}
 <button id="open">Open</button>
 <p id="say" role="status"></p>
 </form>
-<div id="bar" hidden><span id="made"></span><button id="newer" type="button" hidden>A newer table is here: show it</button><button id="shut" type="button">Lock</button></div>
+<div id="bar" hidden><button id="to-table" type="button">Table</button><button id="to-systems" type="button" hidden>Systems</button><span id="made" role="status"></span><button id="newer" type="button" hidden>A newer page is here: show it</button><button id="again" type="button" hidden>Refresh</button><button id="shut" type="button">Lock</button></div>
 <iframe id="page" title="The table" hidden></iframe>
+<iframe id="systems" title="The systems" hidden></iframe>
 <script>
 /* The lock, the same as tools/sync/web_page.py puts on: 4 letters, the turns (4 bytes), the salt (16), the start (12),
    then the packed page under AES-256-GCM. A test runs this part by itself (test_web_page.py). */
@@ -58,8 +60,12 @@ const LOCK={
 </script>
 <script>
 (()=>{"use strict";
-const $=id=>document.getElementById(id),frame=$("page"),KEEP="table-key",LOOK_MS=60000;
-let version=null,file=null,key=null,on="";
+const $=id=>document.getElementById(id),KEEP="table-key",LOOK_MS=60000;
+/* The pages behind the one lock: each its own locked file, its own note in version.json and its own frame, so going from one to
+   the other keeps what he was looking at. */
+const PAGES={table:{frame:$("page"),bin:"table.bin"},systems:{frame:$("systems"),bin:"systems.bin"}};
+const note=(v,n)=>(n==="table"?v:(v.pages||{})[n])||{};
+let at=new URLSearchParams(location.search).get("p")==="systems"?"systems":"table",key=null,open=false;
 const store=k=>{try{if(k)localStorage.setItem(KEEP,btoa(String.fromCharCode(...k)));else localStorage.removeItem(KEEP)}catch(e){}};
 const stored=()=>{try{const s=localStorage.getItem(KEEP);return s?Uint8Array.from(atob(s),c=>c.charCodeAt(0)):null}catch(e){return null}};
 const say=(t,bad)=>{$("say").textContent=t;$("say").className=bad?"bad":""};
@@ -70,57 +76,78 @@ async function newest(){
  if(!r.ok)throw Error("web");
  return r.json()}
 
-async function load(){
- version=await newest();
- if(!version.id){file=null;return}
- const r=await fetch("table.bin?v="+version.id);
+async function load(n){
+ const all=await newest(),v=note(all,n),p=PAGES[n];
+ $("to-systems").hidden=!note(all,"systems").id;
+ p.note=v;p.file=null;
+ if(!v.id)return;
+ const r=await fetch(p.bin+"?v="+v.id);
  if(!r.ok)throw Error("web");
- file=new Uint8Array(await r.arrayBuffer())}
+ p.file=new Uint8Array(await r.arrayBuffer())}
 
-/* The table keeps what he looks at in its own address; this page's address follows it, so a link to one thing can be sent. */
-async function show(){
- const html=await LOCK.open(file,key),at=on?frame.contentWindow.location.hash:location.hash,old=frame.dataset.url;
- const url=URL.createObjectURL(new Blob([html],{type:"text/html;charset=utf-8"}));
- frame.dataset.url=url;
+/* A page keeps what he looks at in its own address; this page's address follows it, so a link to one thing can be sent. */
+const address=(n,hash)=>history.replaceState(null,"",(n==="table"?location.pathname:"?p="+n)+hash);
+function turn(n){
+ at=n;
+ for(const k in PAGES){PAGES[k].frame.hidden=k!==n;$("to-"+k).setAttribute("aria-pressed",k===n)}
+ $("again").hidden=n==="table";$("newer").hidden=true;$("made").textContent="Made "+when(PAGES[n].note)}
+
+async function show(n){
+ const p=PAGES[n],frame=p.frame,html=await LOCK.open(p.file,key),old=p.url;
+ const hash=p.on?frame.contentWindow.location.hash:open?"":location.hash;
+ p.url=URL.createObjectURL(new Blob([html],{type:"text/html;charset=utf-8"}));
  frame.onload=()=>{
   if(old)URL.revokeObjectURL(old);
-  frame.contentWindow.addEventListener("hashchange",()=>history.replaceState(null,"",frame.contentWindow.location.hash||"#"));
-  frame.contentWindow.focus()};
- $("lock").hidden=true;$("bar").hidden=false;frame.hidden=false;
- frame.contentWindow.location.replace(url+at);
- on=version.id;$("newer").hidden=true;$("made").textContent="Made "+when(version)}
+  frame.contentWindow.addEventListener("hashchange",()=>{if(at===n)address(n,frame.contentWindow.location.hash)});
+  if(at===n)frame.contentWindow.focus()};
+ $("lock").hidden=true;$("bar").hidden=false;open=true;p.on=p.note.id;turn(n);address(n,hash);
+ frame.contentWindow.location.replace(p.url+hash)}
 
 async function look(){
- if(!on||document.hidden)return;
- try{const v=await newest();if(v.id&&v.id!==on)$("newer").hidden=false}catch(e){}}
+ if(!open||document.hidden)return;
+ try{const v=note(await newest(),at);if(v.id&&v.id!==PAGES[at].on)$("newer").hidden=false}catch(e){}}
+
+async function go(n){
+ if(PAGES[n].on){turn(n);address(n,PAGES[n].frame.contentWindow.location.hash);look();return}
+ $("made").textContent="Opening...";
+ try{await load(n);if(PAGES[n].file)await show(n);else $("made").textContent="It is not here yet."}
+ catch(e){$("made").textContent="The page cannot be reached. Try again."}}
+$("to-table").onclick=()=>go("table");$("to-systems").onclick=()=>go("systems");
 
 $("lock").onsubmit=async e=>{
  e.preventDefault();$("open").disabled=true;say("Opening...");
  try{
-  if(!file)await load();
-  if(!file){say("There is no table here yet.",true);return}
-  key=await LOCK.key($("word").value,file);
-  await show();
+  if(!PAGES[at].file)await load(at);
+  if(!PAGES[at].file){say("There is no page here yet.",true);return}
+  key=await LOCK.key($("word").value,PAGES[at].file);
+  await show(at);
   if($("stay").checked)store(key);
   $("word").value="";say("")
  }catch(err){say(err.message==="web"?"The page cannot be reached. Try again.":"That is not the password.",true);$("word").select()}
  finally{$("open").disabled=false}};
-$("newer").onclick=async()=>{
- $("newer").disabled=true;
- try{await load();await show()}catch(e){if(e.message!=="web"){store(null);location.reload()}}
- finally{$("newer").disabled=false}};
+/* The table's own Refresh button asks this, and the bar's: a newer page is brought and shown, else it is told that this is the newest. */
+window.tableRefresh=async()=>{
+ try{
+  const v=note(await newest(),at);
+  if(!v.id||v.id===PAGES[at].on)return "This is the newest. Made "+when(PAGES[at].note);
+  await load(at);await show(at);return ""
+ }catch(e){if(e.message==="web")return "The page cannot be reached. Try again.";store(null);location.reload()}};
+$("newer").onclick=async()=>{$("newer").disabled=true;try{await window.tableRefresh()}finally{$("newer").disabled=false}};
+$("again").onclick=async()=>{const s=await window.tableRefresh();if(s)$("made").textContent=s};
 $("shut").onclick=()=>{store(null);location.reload()};
-addEventListener("hashchange",()=>{if(on)frame.contentWindow.location.hash=location.hash});
+addEventListener("hashchange",()=>{if(open)PAGES[at].frame.contentWindow.location.hash=location.hash});
 document.addEventListener("visibilitychange",look);
 setInterval(look,LOOK_MS);
 
 (async()=>{
  if(!window.isSecureContext||!window.DecompressionStream){$("open").disabled=true;say("This browser is too old to open the lock.",true);return}
  try{
-  await load();
-  $("of").textContent=file?"This page is locked. The table inside was made "+when(version)+".":"There is no table here yet.";
+  await load(at);
+  if(!PAGES[at].file&&at!=="table"){at="table";await load(at)}
+  const p=PAGES[at];
+  $("of").textContent=p.file?"This page is locked. What is inside was made "+when(p.note)+".":"There is no page here yet.";
   key=stored();
-  if(key&&file)await show()
+  if(key&&p.file)await show(at)
  }catch(e){if(e.message==="web")say("The page cannot be reached. Try again.",true);else{store(null);say("The password has changed. Type the new one.")}}
 })();
 })();

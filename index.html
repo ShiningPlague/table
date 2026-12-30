@@ -41,8 +41,9 @@ iframe{flex:1;width:100%;min-height:0;border:0}
 <button id="open">Open</button>
 <p id="say" role="status"></p>
 </form>
-<div id="bar" hidden><button id="to-table" type="button">Table</button><button id="to-systems" type="button" hidden>Systems</button><span id="made" role="status"></span><button id="newer" type="button" hidden>A newer page is here: show it</button><button id="again" type="button" hidden>Refresh</button><button id="shut" type="button">Lock</button></div>
+<div id="bar" hidden><button id="to-table" type="button">Table</button><button id="to-creatures" type="button" hidden>Creatures</button><button id="to-systems" type="button" hidden>Systems</button><span id="made" role="status"></span><button id="newer" type="button" hidden>A newer page is here: show it</button><button id="again" type="button" hidden>Refresh</button><button id="shut" type="button">Lock</button></div>
 <iframe id="page" title="The table" hidden></iframe>
+<iframe id="creatures" title="The creatures" hidden></iframe>
 <iframe id="systems" title="The systems" hidden></iframe>
 <script>
 /* The lock, the same as tools/sync/web_page.py puts on: 4 letters, the turns (4 bytes), the salt (16), the start (12),
@@ -63,9 +64,10 @@ const LOCK={
 const $=id=>document.getElementById(id),KEEP="table-key",LOOK_MS=60000;
 /* The pages behind the one lock: each its own locked file, its own note in version.json and its own frame, so going from one to
    the other keeps what he was looking at. */
-const PAGES={table:{frame:$("page"),bin:"table.bin"},systems:{frame:$("systems"),bin:"systems.bin"}};
+const PAGES={table:{frame:$("page"),bin:"table.bin"},creatures:{frame:$("creatures"),bin:"creatures.bin"},systems:{frame:$("systems"),bin:"systems.bin"}};
 const note=(v,n)=>(n==="table"?v:(v.pages||{})[n])||{};
-let at=new URLSearchParams(location.search).get("p")==="systems"?"systems":"table",key=null,open=false;
+const asked=new URLSearchParams(location.search).get("p");
+let at=Object.hasOwn(PAGES,asked||"")?asked:"table",key=null,open=false;
 const store=k=>{try{if(k)localStorage.setItem(KEEP,btoa(String.fromCharCode(...k)));else localStorage.removeItem(KEEP)}catch(e){}};
 const stored=()=>{try{const s=localStorage.getItem(KEEP);return s?Uint8Array.from(atob(s),c=>c.charCodeAt(0)):null}catch(e){return null}};
 const say=(t,bad)=>{$("say").textContent=t;$("say").className=bad?"bad":""};
@@ -78,7 +80,7 @@ async function newest(){
 
 async function load(n){
  const all=await newest(),v=note(all,n),p=PAGES[n];
- $("to-systems").hidden=!note(all,"systems").id;
+ for(const k in PAGES)if(k!=="table")$("to-"+k).hidden=!note(all,k).id;
  p.note=v;p.file=null;
  if(!v.id)return;
  const r=await fetch(p.bin+"?v="+v.id);
@@ -112,7 +114,7 @@ async function go(n){
  $("made").textContent="Opening...";
  try{await load(n);if(PAGES[n].file)await show(n);else $("made").textContent="It is not here yet."}
  catch(e){$("made").textContent="The page cannot be reached. Try again."}}
-$("to-table").onclick=()=>go("table");$("to-systems").onclick=()=>go("systems");
+for(const k in PAGES)$("to-"+k).onclick=()=>go(k);
 
 $("lock").onsubmit=async e=>{
  e.preventDefault();$("open").disabled=true;say("Opening...");
